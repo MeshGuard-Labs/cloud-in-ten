@@ -1,0 +1,26 @@
+# Copy to terraform.tfvars and change what you need.
+
+region  = "us-east-1"
+project = "cloud-in-ten-ec2"
+
+instance_type     = "t3.micro"
+app_port          = 8080
+health_check_path = "/actuator/health"
+
+# owner/name, exactly as it appears in the GitHub URL. The trust policy only
+# allows pushes to main from this repository.
+github_repo = "MeshGuard-Labs/simple-springboot"
+
+# The jar Terraform uploads before the ASG exists. Absolute, or relative to this
+# terraform/ directory. Leave it out (or empty) when GitHub Actions owns the upload,
+# and pass it on the command line instead:
+#
+#   terraform apply -var="jar_path=$HOME/PycharmProjects/simple-springboot/target/simple-springboot-0.1.0.jar"
+#
+# jar_path = "/Users/me/PycharmProjects/simple-springboot/target/simple-springboot-0.1.0.jar"
+
+# Object key the instance downloads at boot. CI keeps overwriting this one key.
+# jar_key = "app/current.jar"
+
+# Optional alarm subscriber. Without it the SNS topic exists but nobody is told.
+# alarm_email = "you@example.com"

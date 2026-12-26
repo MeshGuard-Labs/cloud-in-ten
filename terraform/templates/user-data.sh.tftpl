@@ -1,0 +1,74 @@
+#!/bin/bash
+set -euo pipefail
+
+# artifact: ${jar_sha} -- changing this line produces a new launch template
+# version, which is what rolls the ASG when the jar changes.
+
+# Amazon Linux 2023 ships awscli v2 and the SSM agent, so the runtime installs
+# here are the JRE and the log shipper.
+dnf install -y java-21-amazon-corretto-headless
+
+mkdir -p /opt/app /var/log/app
+touch /var/log/app/app.log
+
+aws s3 cp "s3://${bucket}/${jar_key}" /opt/app/app.jar --region ${region}
+
+id -u app >/dev/null 2>&1 || useradd --system --no-create-home app
+chown -R app:app /opt/app /var/log/app
+
+# append: rather than journal, so the shipper tails one plain file and the
+# container-shaped "stdout is the log" habit still holds.
+cat >/etc/systemd/system/app.service <<'UNIT'
+[Unit]
+Description=Application jar
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=app
+WorkingDirectory=/opt/app
+Environment=SERVER_PORT=${app_port}
+StandardOutput=append:/var/log/app/app.log
+StandardError=append:/var/log/app/app.log
+ExecStart=/usr/bin/java -XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -jar /opt/app/app.jar
+Restart=always
+RestartSec=3
+SuccessExitStatus=143
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now app
+
+# Ship that one file to CloudWatch. Host logs, journald and everything else stay
+# on the instance: at this scale they are noise, and `journalctl` over SSM is
+# there when you actually need them.
+dnf install -y amazon-cloudwatch-agent
+
+cat >/opt/aws/amazon-cloudwatch-agent/etc/config.json <<'AGENT'
+{
+  "agent": {
+    "run_as_user": "root"
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/app/app.log",
+            "log_group_name": "${log_group}",
+            "log_stream_name": "{instance_id}",
+            "retention_in_days": -1,
+            "timezone": "UTC"
+          }
+        ]
+      }
+    }
+  }
+}
+AGENT
+
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
